@@ -1,0 +1,414 @@
+#!/usr/bin/env python
+import os
+import random
+import pygame
+import math
+
+# 1. GAME SETTINGS & CONSTANTS
+SCREENRECT = pygame.Rect(0, 0, 960, 720)
+SCORE = 0
+WEAPON_UPGRADE_THRESHOLD = 10
+
+# Baseline enemy tuning at tier 0. Each weapon upgrade tier makes aliens
+# faster, spawn sooner, bomb more often and take an extra hit to destroy.
+ALIEN_BASE_SPEED = 13
+ALIEN_BASE_SPAWN_DELAY = 12
+ALIEN_BASE_BOMB_ODDS = 12
+# Weapon upgrade ladder. Each entry is (name, muzzles) where a muzzle is a
+# (player rect anchor, angle in degrees) pair. 0 = straight up, positive
+# angles tilt right, 180 = straight down.
+WEAPON_LEVELS = [
+    ("Single", [("midtop", 0)]),
+    ("Twin", [("topleft", 0), ("topright", 0)]),
+    ("Spread", [("midtop", 0), ("topleft", -20), ("topright", 20)]),
+    ("Quad", [("topleft", 0), ("topright", 0),
+              ("topleft", -30), ("topright", 30)]),
+    ("Burst", [("midtop", 0), ("topleft", -15), ("topright", 15),
+               ("topleft", -40), ("topright", 40)]),
+    ("Flak", [("midtop", 0), ("topleft", -15), ("topright", 15),
+              ("topleft", -40), ("topright", 40),
+              ("topleft", -65), ("topright", 65)]),
+    ("Sentry", [("midtop", 0), ("topleft", -15), ("topright", 15),
+                ("topleft", -40), ("topright", 40),
+                ("topleft", -65), ("topright", 65),
+                ("midbottom", 180)]),
+    ("Omega", [("center", angle) for angle in range(0, 360, 30)
+               if angle not in (90, 270)]),
+]
+
+
+def weapon_for_score(score):
+    """Returns (level number, name, muzzles) for the current score."""
+    index = min(score // WEAPON_UPGRADE_THRESHOLD, len(WEAPON_LEVELS) - 1)
+    name, muzzles = WEAPON_LEVELS[index]
+    return index + 1, name, muzzles
+
+
+def difficulty_for_score(score):
+    """Returns (alien speed, spawn delay, bomb odds, alien health).
+
+    Difficulty steps up in lockstep with the weapon upgrade tiers, so every
+    time the player gets a stronger gun the aliens get harder to kill. It
+    stops climbing once the weapon ladder tops out.
+    """
+    tier = min(score // WEAPON_UPGRADE_THRESHOLD, len(WEAPON_LEVELS) - 1)
+    speed = ALIEN_BASE_SPEED + tier
+    spawn_delay = max(3, ALIEN_BASE_SPAWN_DELAY - tier)
+    bomb_odds = max(4, ALIEN_BASE_BOMB_ODDS - tier)
+    health = 1 + tier // 2
+    return speed, spawn_delay, bomb_odds, health
+
+# 2. HELPER FUNCTIONS FOR ASSETS
+def load_image(file_name, width=32, height=32, color=(255, 0, 0)):
+    """Loads an image or creates a colorful placeholder if not found."""
+    try:
+        import pygame.examples
+        main_dir = os.path.dirname(pygame.examples.__file__)
+        file_path = os.path.join(main_dir, "data", file_name)
+        return pygame.image.load(file_path).convert_alpha()
+    except Exception:
+        surface = pygame.Surface((width, height), pygame.SRCALPHA)
+        pygame.draw.rect(surface, color, (0, 0, width, height))
+        return surface
+
+def load_sound(file_name):
+    """Loads a sound file safely without scoping crashes."""
+    try:
+        if not pygame.mixer or not pygame.mixer.get_init():
+            return None
+        import pygame.examples
+        main_dir = os.path.dirname(pygame.examples.__file__)
+        file_path = os.path.join(main_dir, "data", file_name)
+        return pygame.mixer.Sound(file_path)
+    except Exception:
+        return None
+
+# -------------------------------------------------------------------
+# 3. GAME OBJECTS (SPRITES)
+# -------------------------------------------------------------------
+
+class Player(pygame.sprite.Sprite):
+    speed = 10
+    bounce = 24
+    images = []
+
+    def __init__(self):
+        super().__init__(self.containers)
+        self.image = self.images[0]
+        self.rect = self.image.get_rect(midbottom=SCREENRECT.midbottom)
+        self.reloading = 0
+        self.origtop = self.rect.top
+        self.facing = -1
+
+    def move(self, dx, dy):
+        if dx:
+            self.facing = dx
+        self.rect.move_ip(dx * self.speed, dy * self.speed)
+        self.rect = self.rect.clamp(SCREENRECT)
+        if dx < 0:
+            self.image = self.images[0]
+        elif dx > 0:
+            self.image = self.images[1]
+
+
+class Alien(pygame.sprite.Sprite):
+    animcycle = 12
+    images = []
+
+    def __init__(self):
+        super().__init__(self.containers)
+        speed, _, _, health = difficulty_for_score(SCORE)
+        self.health = health
+        self._refresh_images()
+        self.image = self.images[0]
+        self.rect = self.image.get_rect()
+        self.facing = random.choice((-1, 1)) * speed
+        self.frame = 0
+        self._place()
+
+    def _place(self):
+        """Picks a spawn area; tougher aliens get more dangerous entries."""
+        # Always enter from the edge they are travelling away from.
+        if self.facing < 0:
+            self.rect.right = SCREENRECT.right
+        else:
+            self.rect.left = SCREENRECT.left
+
+        max_left = SCREENRECT.right - self.rect.width
+        if self.health >= 4:
+            # Veterans drop straight into the upper battlefield, no warning.
+            self.rect.left = random.randint(SCREENRECT.left, max_left)
+            self.rect.top = random.randint(SCREENRECT.top, SCREENRECT.height // 2)
+        elif self.health == 3:
+            # Side entry already a third of the way down.
+            self.rect.top = random.randint(SCREENRECT.top, SCREENRECT.height // 3)
+        elif self.health == 2:
+            # Anywhere along the top edge instead of just the corners.
+            self.rect.left = random.randint(SCREENRECT.left, max_left)
+
+    def _refresh_images(self):
+        """Armoured aliens get a blue tint that fades as they take damage."""
+        armour = self.health - 1
+        if armour <= 0:
+            self.images = Alien.images
+            return
+        tint = (0, min(40 * armour, 120), min(80 * armour, 200))
+        self.images = []
+        for base in Alien.images:
+            shaded = base.copy()
+            shaded.fill(tint, special_flags=pygame.BLEND_RGB_ADD)
+            self.images.append(shaded)
+
+    def hit(self, damage):
+        """Applies damage and returns True when the alien is destroyed."""
+        self.health -= damage
+        if self.health > 0:
+            self._refresh_images()
+            return False
+        return True
+
+    def update(self):
+        self.rect.move_ip(self.facing, 0)
+        if not SCREENRECT.contains(self.rect):
+            self.facing = -self.facing
+            self.rect.top = self.rect.bottom + 1
+            self.rect = self.rect.clamp(SCREENRECT)
+        self.frame += 1
+        self.image = self.images[self.frame // self.animcycle % 2]
+
+
+class Explosion(pygame.sprite.Sprite):
+    defaultlife = 12
+    animcycle = 3
+    blastframes = 6  # How long the fireball can still hurt the player.
+    images = []
+    blast_containers = ()
+
+    def __init__(self, actor, deadly=False):
+        super().__init__(self.containers)
+        self.image = self.images[0]
+        self.rect = self.image.get_rect(center=actor.rect.center)
+        self.life = self.defaultlife
+        self.deadly = deadly
+        if deadly:
+            self.add(self.blast_containers)
+
+    def update(self):
+        self.life -= 1
+        self.image = self.images[self.life // self.animcycle % 2]
+        # After the initial flash the fireball is just harmless smoke.
+        if self.deadly and self.life <= self.defaultlife - self.blastframes:
+            self.deadly = False
+            self.remove(self.blast_containers)
+        if self.life <= 0:
+            self.kill()
+
+
+class Shot(pygame.sprite.Sprite):
+    speed = -11
+    images = []
+
+    def __init__(self, pos, angle=0):
+        super().__init__(self.containers)
+        self.base_image = self.images[0]
+        self.angle = angle
+        
+        # Rotate laser image based on firing angle spread
+        if angle != 0:
+            self.image = pygame.transform.rotate(self.base_image, -angle)
+        else:
+            self.image = self.base_image
+            
+        self.rect = self.image.get_rect(midtop=pos)
+        
+        # Split vertical and horizontal speeds based on degrees
+        rad = math.radians(angle)
+        self.dx = -self.speed * math.sin(rad)
+        self.dy = self.speed * math.cos(rad)
+
+    def update(self):
+        self.rect.move_ip(self.dx, self.dy)
+        if not SCREENRECT.colliderect(self.rect):
+            self.kill()
+
+
+class Bomb(pygame.sprite.Sprite):
+    speed = 5
+    images = []
+
+    def __init__(self, alien):
+        super().__init__(self.containers)
+        self.image = self.images[0]
+        self.rect = self.image.get_rect(midbottom=alien.rect.midbottom)
+
+    def update(self):
+        self.rect.move_ip(0, self.speed)
+        if self.rect.bottom >= SCREENRECT.bottom:
+            Explosion(self, deadly=True)
+            self.kill()
+
+
+class Score(pygame.sprite.Sprite):
+    def __init__(self):
+        super().__init__()
+        self.font = pygame.font.Font(None, 36)
+        self.color = (255, 255, 255)
+        self.lastscore = -1
+        self.update()
+        self.rect = self.image.get_rect().move(10, 10)
+
+    def update(self):
+        global SCORE
+        if SCORE != self.lastscore:
+            self.lastscore = SCORE
+            level, name, _ = weapon_for_score(SCORE)
+            _, _, _, enemy_hp = difficulty_for_score(SCORE)
+            msg = f"Score: {SCORE}  |  Lv {level}: {name}  |  Enemy HP: {enemy_hp}"
+            self.image = self.font.render(msg, True, self.color)
+
+
+# -------------------------------------------------------------------
+# 4. MAIN GAME LOOP SYSTEM
+# -------------------------------------------------------------------
+
+def main():
+    global SCORE
+    
+    # Initialize core Pygame systems with safe audio fallback
+    pygame.init()
+    try:
+        if pygame.mixer and not pygame.mixer.get_init():
+            pygame.mixer.init()
+    except pygame.error:
+        print("Warning: Audio device unavailable. Running in silent mode.")
+        pygame.mixer = None
+
+    # Configure Screen Display
+    screen = pygame.display.set_mode(SCREENRECT.size)
+    pygame.display.set_caption("Pygame Space Tank - Weapon Upgrades")
+    
+    # Load graphics (with fallback colors if missing)
+    player_img = load_image("player1.png", 48, 24, (0, 255, 0))
+    Player.images = [player_img, pygame.transform.flip(player_img, True, False)]
+    
+    alien_img1 = load_image("alien1.png", 32, 32, (255, 0, 0))
+    alien_img2 = load_image("alien2.png", 32, 32, (200, 0, 50))
+    Alien.images = [alien_img1, alien_img2]
+    
+    exp_img = load_image("explosion1.png", 40, 40, (255, 165, 0))
+    Explosion.images = [exp_img, pygame.transform.flip(exp_img, True, True)]
+    
+    Shot.images = [load_image("shot.png", 8, 16, (255, 255, 0))]
+    Bomb.images = [load_image("bomb.png", 12, 12, (255, 0, 255))]
+
+    # Load audio clips safely
+    boom_sound = load_sound("boom.wav")
+    shoot_sound = load_sound("car_door.wav")
+
+    # Set up Sprite tracking containers
+    aliens = pygame.sprite.Group()
+    shots = pygame.sprite.Group()
+    bombs = pygame.sprite.Group()
+    blasts = pygame.sprite.Group()
+    all_sprites = pygame.sprite.RenderUpdates()
+    last_alien = pygame.sprite.GroupSingle()
+
+    # Assign internal containers to Classes
+    Player.containers = all_sprites
+    Alien.containers = aliens, all_sprites, last_alien
+    Shot.containers = shots, all_sprites
+    Bomb.containers = bombs, all_sprites
+    Explosion.containers = all_sprites
+    Explosion.blast_containers = (blasts,)
+
+    # Create background color
+    background = pygame.Surface(SCREENRECT.size)
+    background.fill((20, 20, 40))  
+    screen.blit(background, (0, 0))
+    pygame.display.flip()
+
+    # Initialize Entities
+    clock = pygame.time.Clock()
+    alien_reload = ALIEN_BASE_SPAWN_DELAY
+    player = Player()
+    Alien()  
+    
+    if pygame.font:
+        score_board = Score()
+        all_sprites.add(score_board)
+
+    # Core Execution Loop
+    while player.alive():
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                return
+
+        all_sprites.clear(screen, background)
+        all_sprites.update()
+
+        keystate = pygame.key.get_pressed()
+        dx = (keystate[pygame.K_RIGHT] or keystate[pygame.K_d]) - (keystate[pygame.K_LEFT] or keystate[pygame.K_a])
+        dy = (keystate[pygame.K_DOWN] or keystate[pygame.K_s]) - (keystate[pygame.K_UP] or keystate[pygame.K_w])
+        player.move(dx, dy)
+
+        _, spawn_delay, bomb_odds, _ = difficulty_for_score(SCORE)
+
+        # Dynamic weapon upgrades: the pattern grows every few points scored
+        firing = keystate[pygame.K_SPACE] or pygame.mouse.get_pressed()[0]
+        if firing and not player.reloading:
+            _, _, muzzles = weapon_for_score(SCORE)
+            for anchor, angle in muzzles:
+                Shot(getattr(player.rect, anchor), angle=angle)
+
+            if shoot_sound:
+                shoot_sound.play()
+        player.reloading = firing
+
+        if alien_reload:
+            alien_reload -= 1
+        elif not random.randrange(spawn_delay):
+            Alien()
+            alien_reload = spawn_delay
+
+        if last_alien and not random.randrange(bomb_odds):
+            Bomb(last_alien.sprite)
+
+        for alien, hits in pygame.sprite.groupcollide(aliens, shots, False, True).items():
+            if not alien.hit(len(hits)):
+                continue
+            if boom_sound:
+                boom_sound.play()
+            Explosion(alien)
+            alien.kill()
+            SCORE += 1
+            if pygame.font:
+                score_board.update()
+
+        for bomb in pygame.sprite.spritecollide(player, bombs, True):
+            if boom_sound:
+                boom_sound.play()
+            Explosion(player)
+            Explosion(bomb, deadly=True)
+            player.kill()
+
+        # Standing in the fireball of a bomb that already landed is fatal too.
+        if player.alive() and pygame.sprite.spritecollideany(player, blasts):
+            if boom_sound:
+                boom_sound.play()
+            Explosion(player)
+            player.kill()
+
+        dirty_rects = all_sprites.draw(screen)
+        pygame.display.update(dirty_rects)
+        clock.tick(30)
+
+    pygame.time.wait(1000)
+    pygame.quit()
+
+if __name__ == "__main__":
+    main()
+
+
+
