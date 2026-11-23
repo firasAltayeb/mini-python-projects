@@ -393,6 +393,13 @@ def main():
             Explosion(bomb, deadly=True)
             player.kill()
 
+        # Colliding with an alien is fatal.
+        if player.alive() and pygame.sprite.spritecollideany(player, aliens):
+            if boom_sound:
+                boom_sound.play()
+            Explosion(player)
+            player.kill()
+
         # Standing in the fireball of a bomb that already landed is fatal too.
         if player.alive() and pygame.sprite.spritecollideany(player, blasts):
             if boom_sound:
