@@ -8,10 +8,10 @@ import math
 SCREENRECT = pygame.Rect(0, 0, 960, 720)
 SCORE = 0
 WEAPON_UPGRADE_THRESHOLD = 10
-
+      
 # Baseline enemy tuning at tier 0. Each weapon upgrade tier makes aliens
 # faster, spawn sooner, bomb more often and take an extra hit to destroy.
-ALIEN_BASE_SPEED = 13
+ALIEN_BASE_SPEED = 9
 ALIEN_BASE_SPAWN_DELAY = 12
 ALIEN_BASE_BOMB_ODDS = 12
 # Weapon upgrade ladder. Each entry is (name, muzzles) where a muzzle is a
@@ -53,7 +53,7 @@ def difficulty_for_score(score):
     """
     tier = min(score // WEAPON_UPGRADE_THRESHOLD, len(WEAPON_LEVELS) - 1)
     speed = ALIEN_BASE_SPEED + tier
-    spawn_delay = max(3, ALIEN_BASE_SPAWN_DELAY - tier)
+    spawn_delay = max(6, ALIEN_BASE_SPAWN_DELAY - tier // 2)
     bomb_odds = max(4, ALIEN_BASE_BOMB_ODDS - tier)
     health = 1 + tier // 2
     return speed, spawn_delay, bomb_odds, health
@@ -124,17 +124,29 @@ class Alien(pygame.sprite.Sprite):
         self.rect = self.image.get_rect()
         self.facing = random.choice((-1, 1)) * speed
         self.frame = 0
+        self.bottom_spawned = False
         self._place()
 
     def _place(self):
         """Picks a spawn area; tougher aliens get more dangerous entries."""
+        max_left = SCREENRECT.right - self.rect.width
+
+        # After score 100, some aliens enter from the sides in the bottom half.
+        if SCORE >= 100 and random.random() < 0.4:
+            if self.facing < 0:
+                self.rect.right = SCREENRECT.right
+            else:
+                self.rect.left = SCREENRECT.left
+            self.rect.top = random.randint(SCREENRECT.height // 2, SCREENRECT.height - self.rect.height)
+            self.bottom_spawned = True
+            return
+
         # Always enter from the edge they are travelling away from.
         if self.facing < 0:
             self.rect.right = SCREENRECT.right
         else:
             self.rect.left = SCREENRECT.left
 
-        max_left = SCREENRECT.right - self.rect.width
         if self.health >= 4:
             # Veterans drop straight into the upper battlefield, no warning.
             self.rect.left = random.randint(SCREENRECT.left, max_left)
@@ -239,11 +251,16 @@ class Bomb(pygame.sprite.Sprite):
     def __init__(self, alien):
         super().__init__(self.containers)
         self.image = self.images[0]
-        self.rect = self.image.get_rect(midbottom=alien.rect.midbottom)
+        if alien.bottom_spawned:
+            self.direction = -1  # shoot upward
+            self.rect = self.image.get_rect(midtop=alien.rect.midtop)
+        else:
+            self.direction = 1   # shoot downward
+            self.rect = self.image.get_rect(midbottom=alien.rect.midbottom)
 
     def update(self):
-        self.rect.move_ip(0, self.speed)
-        if self.rect.bottom >= SCREENRECT.bottom:
+        self.rect.move_ip(0, self.speed * self.direction)
+        if self.rect.bottom >= SCREENRECT.bottom or self.rect.top <= SCREENRECT.top:
             Explosion(self, deadly=True)
             self.kill()
 
