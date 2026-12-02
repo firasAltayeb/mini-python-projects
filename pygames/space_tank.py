@@ -86,16 +86,17 @@ def load_sound(file_name):
 
 # Ship assets ordered from least to most threatening.
 ENEMY_SKIN_ASSETS = [
-    "Nautolan Ship - Scout - Base.png",
-    "Nautolan Ship - Fighter - Base.png",
-    "Nautolan Ship - Frigate - Base.png",
-    "Nautolan Ship - Bomber - Base.png",
-    "Nautolan Ship - Support - Base.png",
-    "Nautolan Ship - Torpedo Ship.png",
-    "Nautolan Ship - Battlecruiser - Base.png",
-    "Nautolan Ship - Dreadnought - Base.png",
+    "Scout.png",
+    "Fighter.png",
+    "Frigate.png",
+    "Bomber.png",
+    "Support.png",
+    "Torpedo.png",
+    "Battlecruiser.png",
+    "Dreadnought.png",
 ]
 ALIEN_SPRITE_SIZE = 160
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 def load_alien_skins():
@@ -103,7 +104,11 @@ def load_alien_skins():
 
     Frame 2 is a horizontal flip of frame 1 for a subtle wobble animation.
     """
-    assets_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+    assets_dir = os.path.join(SCRIPT_DIR, "assets")
+    print(f"Looking for skins in: {assets_dir}")
+    print(f"Directory exists: {os.path.isdir(assets_dir)}")
+    if os.path.isdir(assets_dir):
+        print(f"Files found: {os.listdir(assets_dir)}")
     skins = []
     for filename in ENEMY_SKIN_ASSETS:
         path = os.path.join(assets_dir, filename)
@@ -113,7 +118,8 @@ def load_alien_skins():
             # Crop transparent padding so the hitbox matches the visible art.
             bounds = img.get_bounding_rect()
             img = img.subsurface(bounds).copy()
-        except Exception:
+        except Exception as e:
+            print(f"Failed to load skin: {path!r} — {e}")
             img = pygame.Surface((ALIEN_SPRITE_SIZE, ALIEN_SPRITE_SIZE), pygame.SRCALPHA)
             pygame.draw.rect(img, (255, 0, 0), img.get_rect())
         frame2 = pygame.transform.flip(img, True, False)
