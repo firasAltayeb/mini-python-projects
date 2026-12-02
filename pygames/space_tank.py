@@ -8,6 +8,7 @@ import math
 SCREENRECT = pygame.Rect(0, 0, 960, 720)
 SCORE = 0
 WEAPON_UPGRADE_THRESHOLD = 10
+ENEMY_SKIN_THRESHOLD = 15
       
 # Baseline enemy tuning at tier 0. Each weapon upgrade tier makes aliens
 # faster, spawn sooner, bomb more often and take an extra hit to destroy.
@@ -83,6 +84,43 @@ def load_sound(file_name):
     except Exception:
         return None
 
+# Ship assets ordered from least to most threatening.
+ENEMY_SKIN_ASSETS = [
+    "Nautolan Ship - Scout - Base.png",
+    "Nautolan Ship - Fighter - Base.png",
+    "Nautolan Ship - Frigate - Base.png",
+    "Nautolan Ship - Bomber - Base.png",
+    "Nautolan Ship - Support - Base.png",
+    "Nautolan Ship - Torpedo Ship.png",
+    "Nautolan Ship - Battlecruiser - Base.png",
+    "Nautolan Ship - Dreadnought - Base.png",
+]
+ALIEN_SPRITE_SIZE = 160
+
+
+def load_alien_skins():
+    """Load ship images from assets/ and return [frame1, frame2] pairs.
+
+    Frame 2 is a horizontal flip of frame 1 for a subtle wobble animation.
+    """
+    assets_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+    skins = []
+    for filename in ENEMY_SKIN_ASSETS:
+        path = os.path.join(assets_dir, filename)
+        try:
+            img = pygame.image.load(path).convert_alpha()
+            img = pygame.transform.scale(img, (ALIEN_SPRITE_SIZE, ALIEN_SPRITE_SIZE))
+            # Crop transparent padding so the hitbox matches the visible art.
+            bounds = img.get_bounding_rect()
+            img = img.subsurface(bounds).copy()
+        except Exception:
+            img = pygame.Surface((ALIEN_SPRITE_SIZE, ALIEN_SPRITE_SIZE), pygame.SRCALPHA)
+            pygame.draw.rect(img, (255, 0, 0), img.get_rect())
+        frame2 = pygame.transform.flip(img, True, False)
+        skins.append([img, frame2])
+    return skins
+
+
 # -------------------------------------------------------------------
 # 3. GAME OBJECTS (SPRITES)
 # -------------------------------------------------------------------
@@ -114,11 +152,18 @@ class Player(pygame.sprite.Sprite):
 class Alien(pygame.sprite.Sprite):
     animcycle = 12
     images = []
+    skin_sets = []  # filled in main() via generate_alien_skins()
 
     def __init__(self):
         super().__init__(self.containers)
         speed, _, _, health = difficulty_for_score(SCORE)
         self.health = health
+        # Pick a skin based on the current score tier.
+        if self.skin_sets:
+            idx = (SCORE // ENEMY_SKIN_THRESHOLD) % len(self.skin_sets)
+            self.base_images = self.skin_sets[idx]
+        else:
+            self.base_images = Alien.images
         self._refresh_images()
         self.image = self.images[0]
         self.rect = self.image.get_rect()
@@ -162,11 +207,11 @@ class Alien(pygame.sprite.Sprite):
         """Armoured aliens get a blue tint that fades as they take damage."""
         armour = self.health - 1
         if armour <= 0:
-            self.images = Alien.images
+            self.images = self.base_images
             return
         tint = (0, min(40 * armour, 120), min(80 * armour, 200))
         self.images = []
-        for base in Alien.images:
+        for base in self.base_images:
             shaded = base.copy()
             shaded.fill(tint, special_flags=pygame.BLEND_RGB_ADD)
             self.images.append(shaded)
@@ -311,6 +356,7 @@ def main():
     alien_img1 = load_image("alien1.png", 32, 32, (255, 0, 0))
     alien_img2 = load_image("alien2.png", 32, 32, (200, 0, 50))
     Alien.images = [alien_img1, alien_img2]
+    Alien.skin_sets = load_alien_skins()
     
     exp_img = load_image("explosion1.png", 40, 40, (255, 165, 0))
     Explosion.images = [exp_img, pygame.transform.flip(exp_img, True, True)]
