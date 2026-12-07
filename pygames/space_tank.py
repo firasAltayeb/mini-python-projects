@@ -356,7 +356,8 @@ def main():
     pygame.display.set_caption("Pygame Space Tank - Weapon Upgrades")
     
     # Load graphics (with fallback colors if missing)
-    player_img = load_image("player1.png", 48, 24, (0, 255, 0))
+    player_img = pygame.image.load(os.path.join("assets", "Blue-Star-Ship.png")).convert_alpha()
+    player_img = pygame.transform.scale(player_img, (128, 128))
     Player.images = [player_img, pygame.transform.flip(player_img, True, False)]
     
     alien_img1 = load_image("alien1.png", 32, 32, (255, 0, 0))
