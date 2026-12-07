@@ -283,8 +283,7 @@ class Shot(pygame.sprite.Sprite):
         else:
             self.image = self.base_image
             
-        self.rect = self.image.get_rect(midtop=pos)
-        self.rect.inflate_ip(-self.rect.width // 2, -self.rect.height // 2)
+        self.rect = self.image.get_rect(midbottom=pos)
         
         # Split vertical and horizontal speeds based on degrees
         rad = math.radians(angle)
@@ -433,8 +432,10 @@ def main():
         firing = keystate[pygame.K_SPACE] or pygame.mouse.get_pressed()[0]
         if firing and not player.reloading:
             _, _, muzzles = weapon_for_score(SCORE)
-            for anchor, angle in muzzles:
-                Shot(getattr(player.rect, anchor), angle=angle)
+            img_center = (player.rect.left + player.image.get_width() // 2,
+                          player.rect.top + player.image.get_height() // 3)
+            for _, angle in muzzles:
+                Shot(img_center, angle=angle)
 
             if shoot_sound:
                 shoot_sound.play()
