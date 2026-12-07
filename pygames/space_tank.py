@@ -140,6 +140,7 @@ class Player(pygame.sprite.Sprite):
         super().__init__(self.containers)
         self.image = self.images[0]
         self.rect = self.image.get_rect(midbottom=SCREENRECT.midbottom)
+        self.rect.inflate_ip(-self.rect.width // 2, -self.rect.height // 2)
         self.reloading = 0
         self.origtop = self.rect.top
         self.facing = -1
@@ -283,6 +284,7 @@ class Shot(pygame.sprite.Sprite):
             self.image = self.base_image
             
         self.rect = self.image.get_rect(midtop=pos)
+        self.rect.inflate_ip(-self.rect.width // 2, -self.rect.height // 2)
         
         # Split vertical and horizontal speeds based on degrees
         rad = math.radians(angle)
@@ -368,7 +370,9 @@ def main():
     exp_img = load_image("explosion1.png", 40, 40, (255, 165, 0))
     Explosion.images = [exp_img, pygame.transform.flip(exp_img, True, True)]
     
-    Shot.images = [load_image("shot.png", 8, 16, (255, 255, 0))]
+    shot_img = pygame.image.load(os.path.join("assets", "Energy-Shot.png")).convert_alpha()
+    shot_img = pygame.transform.scale(shot_img, (64, 64))
+    Shot.images = [shot_img]
     Bomb.images = [load_image("bomb.png", 12, 12, (255, 0, 255))]
 
     # Load audio clips safely
