@@ -11,7 +11,7 @@ WEAPON_UPGRADE_THRESHOLD = 10
 ENEMY_SKIN_THRESHOLD = 15
       
 # Baseline enemy tuning at tier 0. Each weapon upgrade tier makes aliens
-# faster, spawn sooner, bomb more often and take an extra hit to destroy.
+# faster, spawn sooner and bomb more often.
 ALIEN_BASE_SPEED = 9
 ALIEN_BASE_SPAWN_DELAY = 12
 ALIEN_BASE_BOMB_ODDS = 12
@@ -46,18 +46,17 @@ def weapon_for_score(score):
 
 
 def difficulty_for_score(score):
-    """Returns (alien speed, spawn delay, bomb odds, alien health).
+    """Returns (alien speed, spawn delay, bomb odds).
 
-    Difficulty steps up in lockstep with the weapon upgrade tiers, so every
-    time the player gets a stronger gun the aliens get harder to kill. It
-    stops climbing once the weapon ladder tops out.
+    Difficulty steps up in lockstep with the weapon upgrade tiers so every
+    time the player gets a stronger gun the aliens get more aggressive.
+    Health is handled separately via ENEMY_SKIN_STATS.
     """
     tier = min(score // WEAPON_UPGRADE_THRESHOLD, len(WEAPON_LEVELS) - 1)
     speed = ALIEN_BASE_SPEED + tier
     spawn_delay = max(6, ALIEN_BASE_SPAWN_DELAY - tier // 2)
     bomb_odds = max(4, ALIEN_BASE_BOMB_ODDS - tier)
-    health = 1 + tier // 2
-    return speed, spawn_delay, bomb_odds, health
+    return speed, spawn_delay, bomb_odds
 
 # 2. HELPER FUNCTIONS FOR ASSETS
 def load_image(file_name, width=32, height=32, color=(255, 0, 0)):
@@ -145,7 +144,6 @@ def load_alien_skins():
 
 class Player(pygame.sprite.Sprite):
     speed = 10
-    bounce = 24
     images = []
 
     def __init__(self):
@@ -154,7 +152,6 @@ class Player(pygame.sprite.Sprite):
         self.rect = self.image.get_rect(midbottom=SCREENRECT.midbottom)
         self.rect.inflate_ip(-self.rect.width // 2, -self.rect.height // 2)
         self.reloading = 0
-        self.origtop = self.rect.top
         self.facing = -1
 
     def move(self, dx, dy):
@@ -175,18 +172,16 @@ class Alien(pygame.sprite.Sprite):
 
     def __init__(self):
         super().__init__(self.containers)
-        speed, _, _, health = difficulty_for_score(SCORE)
-        self.health = health
-        self.skin_idx = -1
-        # Pick a skin based on the current score tier.
+        speed, _, _ = difficulty_for_score(SCORE)
+        self.health = 1
+        # Pick a random ship type from the unlocked pool.
         if self.skin_sets:
-            idx = (SCORE // ENEMY_SKIN_THRESHOLD) % len(self.skin_sets)
-            self.skin_idx = idx
+            max_idx = min(SCORE // ENEMY_SKIN_THRESHOLD, len(self.skin_sets) - 1)
+            idx = random.randint(0, max_idx)
             self.base_images = self.skin_sets[idx]
-            if idx in ENEMY_SKIN_STATS:
-                hp, speed_mult, _ = ENEMY_SKIN_STATS[idx]
-                self.health = hp
-                speed = int(speed * speed_mult)
+            hp, speed_mult, _ = ENEMY_SKIN_STATS.get(idx, (1, 1.0, 1.0))
+            self.health = hp
+            speed = int(speed * speed_mult)
         else:
             self.base_images = Alien.images
         self._refresh_images()
@@ -352,9 +347,9 @@ class Score(pygame.sprite.Sprite):
         if SCORE != self.lastscore:
             self.lastscore = SCORE
             level, name, _ = weapon_for_score(SCORE)
-            skin_idx = (SCORE // ENEMY_SKIN_THRESHOLD) % len(ENEMY_SKIN_ASSETS) if ENEMY_SKIN_ASSETS else 0
-            enemy_hp, _, _ = ENEMY_SKIN_STATS.get(skin_idx, (1, 1.0, 1.0))
-            msg = f"Score: {SCORE}  |  Lv {level}: {name}  |  Hits to Kill: {enemy_hp}"
+            max_idx = min(SCORE // ENEMY_SKIN_THRESHOLD, len(ENEMY_SKIN_ASSETS) - 1)
+            max_hp, _, _ = ENEMY_SKIN_STATS.get(max_idx, (1, 1.0, 1.0))
+            msg = f"Score: {SCORE}  |  Lv {level}: {name}  |  Max Enemy HP: {max_hp}"
             self.image = self.font.render(msg, True, self.color)
 
 
@@ -448,7 +443,7 @@ def main():
         dy = (keystate[pygame.K_DOWN] or keystate[pygame.K_s]) - (keystate[pygame.K_UP] or keystate[pygame.K_w])
         player.move(dx, dy)
 
-        _, spawn_delay, bomb_odds, _ = difficulty_for_score(SCORE)
+        _, spawn_delay, bomb_odds = difficulty_for_score(SCORE)
 
         # Dynamic weapon upgrades: the pattern grows every few points scored
         firing = keystate[pygame.K_SPACE] or pygame.mouse.get_pressed()[0]
@@ -466,16 +461,13 @@ def main():
         if alien_reload:
             alien_reload -= 1
         elif not random.randrange(spawn_delay):
-            # Apply per-ship spawn delay multiplier for the current skin tier.
-            skin_idx = (SCORE // ENEMY_SKIN_THRESHOLD) % len(Alien.skin_sets) if Alien.skin_sets else -1
-            _, _, spawn_mult = ENEMY_SKIN_STATS.get(skin_idx, (1, 1.0, 1.0))
             Alien()
-            alien_reload = int(spawn_delay * spawn_mult)
+            alien_reload = spawn_delay
 
         if last_alien and not random.randrange(bomb_odds):
             Bomb(last_alien.sprite)
 
-        for alien, hits in pygame.sprite.groupcollide(aliens, shots, False, True).items():
+        for alien, _ in pygame.sprite.groupcollide(aliens, shots, False, True).items():
             if not alien.hit(1):
                 continue
             if boom_sound:
@@ -516,6 +508,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
-
