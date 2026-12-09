@@ -95,6 +95,18 @@ ENEMY_SKIN_ASSETS = [
     "Battlecruiser.png",
     "Dreadnought.png",
 ]
+# Per-ship stats: (hp, speed_multiplier, spawn_delay_multiplier).
+# Higher spawn_delay_multiplier = rarer spawns. Lower speed_multiplier = slower.
+ENEMY_SKIN_STATS = {
+    0: (1,  1.0, 1.0),   # Scout         — fast, frequent
+    1: (1,  1.0, 1.0),   # Fighter       — fast, frequent
+    2: (3,  0.8, 1.5),   # Frigate       — slightly slower, less frequent
+    3: (3,  0.8, 1.5),   # Bomber        — slightly slower, less frequent
+    4: (3,  0.8, 1.5),   # Support       — slightly slower, less frequent
+    5: (3,  0.8, 1.5),   # Torpedo       — slightly slower, less frequent
+    6: (5,  0.6, 2.0),   # Battlecruiser — slow, rare
+    7: (10, 0.4, 3.0),   # Dreadnought   — very slow, very rare
+}
 ALIEN_SPRITE_SIZE = 160
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -165,10 +177,16 @@ class Alien(pygame.sprite.Sprite):
         super().__init__(self.containers)
         speed, _, _, health = difficulty_for_score(SCORE)
         self.health = health
+        self.skin_idx = -1
         # Pick a skin based on the current score tier.
         if self.skin_sets:
             idx = (SCORE // ENEMY_SKIN_THRESHOLD) % len(self.skin_sets)
+            self.skin_idx = idx
             self.base_images = self.skin_sets[idx]
+            if idx in ENEMY_SKIN_STATS:
+                hp, speed_mult, _ = ENEMY_SKIN_STATS[idx]
+                self.health = hp
+                speed = int(speed * speed_mult)
         else:
             self.base_images = Alien.images
         self._refresh_images()
@@ -239,6 +257,9 @@ class Alien(pygame.sprite.Sprite):
             self.rect = self.rect.clamp(SCREENRECT)
         self.frame += 1
         self.image = self.images[self.frame // self.animcycle % 2]
+        # Keep hitbox matched to the current frame's image size.
+        center = self.rect.center
+        self.rect = self.image.get_rect(center=center)
 
 
 class Explosion(pygame.sprite.Sprite):
@@ -331,8 +352,9 @@ class Score(pygame.sprite.Sprite):
         if SCORE != self.lastscore:
             self.lastscore = SCORE
             level, name, _ = weapon_for_score(SCORE)
-            _, _, _, enemy_hp = difficulty_for_score(SCORE)
-            msg = f"Score: {SCORE}  |  Lv {level}: {name}  |  Enemy HP: {enemy_hp}"
+            skin_idx = (SCORE // ENEMY_SKIN_THRESHOLD) % len(ENEMY_SKIN_ASSETS) if ENEMY_SKIN_ASSETS else 0
+            enemy_hp, _, _ = ENEMY_SKIN_STATS.get(skin_idx, (1, 1.0, 1.0))
+            msg = f"Score: {SCORE}  |  Lv {level}: {name}  |  Hits to Kill: {enemy_hp}"
             self.image = self.font.render(msg, True, self.color)
 
 
@@ -444,14 +466,17 @@ def main():
         if alien_reload:
             alien_reload -= 1
         elif not random.randrange(spawn_delay):
+            # Apply per-ship spawn delay multiplier for the current skin tier.
+            skin_idx = (SCORE // ENEMY_SKIN_THRESHOLD) % len(Alien.skin_sets) if Alien.skin_sets else -1
+            _, _, spawn_mult = ENEMY_SKIN_STATS.get(skin_idx, (1, 1.0, 1.0))
             Alien()
-            alien_reload = spawn_delay
+            alien_reload = int(spawn_delay * spawn_mult)
 
         if last_alien and not random.randrange(bomb_odds):
             Bomb(last_alien.sprite)
 
         for alien, hits in pygame.sprite.groupcollide(aliens, shots, False, True).items():
-            if not alien.hit(len(hits)):
+            if not alien.hit(1):
                 continue
             if boom_sound:
                 boom_sound.play()
