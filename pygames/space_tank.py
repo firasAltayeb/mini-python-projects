@@ -87,10 +87,10 @@ def load_sound(file_name):
 ENEMY_SKIN_ASSETS = [
     "Scout.png",
     "Fighter.png",
-    "Frigate.png",
     "Bomber.png",
     "Support.png",
     "Torpedo.png",
+    "Frigate.png",
     "Battlecruiser.png",
     "Dreadnought.png",
 ]
@@ -169,15 +169,29 @@ class Alien(pygame.sprite.Sprite):
     animcycle = 12
     images = []
     skin_sets = []  # filled in main() via generate_alien_skins()
+    active_tier = 0  # the skin tier currently being spawned
 
     def __init__(self):
         super().__init__(self.containers)
         speed, _, _ = difficulty_for_score(SCORE)
         self.health = 1
-        # Pick a random ship type from the unlocked pool.
+        self.skin_idx = 0
+        # Pick the current skin tier; only advance when all old-tier aliens are gone.
         if self.skin_sets:
             max_idx = min(SCORE // ENEMY_SKIN_THRESHOLD, len(self.skin_sets) - 1)
-            idx = random.randint(0, max_idx)
+            idx = Alien.active_tier
+            # Advance to the next tier only if no old-tier aliens remain on screen.
+            if max_idx > Alien.active_tier:
+                # Check if any living aliens still have the old tier.
+                old_alive = any(
+                    a.skin_idx == Alien.active_tier
+                    for a in self.groups()[0]  # aliens group
+                    if a is not self
+                )
+                if not old_alive:
+                    Alien.active_tier = max_idx
+                    idx = max_idx
+            self.skin_idx = idx
             self.base_images = self.skin_sets[idx]
             hp, speed_mult, _ = ENEMY_SKIN_STATS.get(idx, (1, 1.0, 1.0))
             self.health = hp
@@ -193,35 +207,19 @@ class Alien(pygame.sprite.Sprite):
         self._place()
 
     def _place(self):
-        """Picks a spawn area; tougher aliens get more dangerous entries."""
-        max_left = SCREENRECT.right - self.rect.width
-
-        # After score 100, some aliens enter from the sides in the bottom half.
-        if SCORE >= 100 and random.random() < 0.4:
-            if self.facing < 0:
-                self.rect.right = SCREENRECT.right
-            else:
-                self.rect.left = SCREENRECT.left
-            self.rect.top = random.randint(SCREENRECT.height // 2, SCREENRECT.height - self.rect.height)
-            self.bottom_spawned = True
-            return
-
-        # Always enter from the edge they are travelling away from.
+        """Always spawn from the far left or right edge, below the score text."""
         if self.facing < 0:
             self.rect.right = SCREENRECT.right
         else:
             self.rect.left = SCREENRECT.left
 
-        if self.health >= 4:
-            # Veterans drop straight into the upper battlefield, no warning.
-            self.rect.left = random.randint(SCREENRECT.left, max_left)
-            self.rect.top = random.randint(SCREENRECT.top, SCREENRECT.height // 2)
-        elif self.health == 3:
-            # Side entry already a third of the way down.
-            self.rect.top = random.randint(SCREENRECT.top, SCREENRECT.height // 3)
-        elif self.health == 2:
-            # Anywhere along the top edge instead of just the corners.
-            self.rect.left = random.randint(SCREENRECT.left, max_left)
+        # Keep enemies below the score bar (roughly 50px).
+        self.rect.top = 50
+
+        # After score 100, some aliens enter from the sides in the bottom half.
+        if SCORE >= 100 and random.random() < 0.4:
+            self.rect.top = random.randint(SCREENRECT.height // 2, SCREENRECT.height - self.rect.height)
+            self.bottom_spawned = True
 
     def _refresh_images(self):
         """Armoured aliens get a blue tint that fades as they take damage."""
@@ -359,7 +357,9 @@ class Score(pygame.sprite.Sprite):
 
 def main():
     global SCORE
-    
+    SCORE = 0
+    Alien.active_tier = 0
+
     # Initialize core Pygame systems with safe audio fallback
     pygame.init()
     try:
